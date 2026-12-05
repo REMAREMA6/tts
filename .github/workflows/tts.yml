@@ -1,0 +1,89 @@
+name: Text to speech
+
+# Runs when a script file changes, or by hand from the Actions tab.
+on:
+  push:
+    branches: [main]
+    paths: ["script/**", ".github/workflows/tts.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tts
+  cancel-in-progress: false
+
+env:
+  VOICE: Dennis
+
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    outputs:
+      parts: ${{ steps.list.outputs.parts }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: list
+        run: |
+          for f in script/part-*.txt; do
+            n=$(python3 -c 'import sys;print(len(open(sys.argv[1],encoding="utf-8").read().strip().encode("utf-16-le"))//2)' "$f")
+            echo "$f: $n characters"
+            [ "$n" -gt 0 ] && [ "$n" -le 2000 ] || { echo "::error::$f must have 1 to 2000 characters"; exit 1; }
+          done
+          echo "parts=$(ls script/part-*.txt | xargs -n1 basename -s .txt | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
+
+  speak:
+    needs: list
+    runs-on: ubuntu-latest
+    strategy:
+      max-parallel: 2
+      matrix:
+        part: ${{ fromJSON(needs.list.outputs.parts) }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm install -g @inworld/cli@2.3.0
+      - name: Create audio
+        env:
+          INWORLD_API_KEY: ${{ secrets.INWORLD }}
+          PART: ${{ matrix.part }}
+        run: |
+          [ -n "$INWORLD_API_KEY" ] || { echo "::error::The secret INWORLD is empty or missing"; exit 1; }
+          inworld tts synthesize "$(cat "script/$PART.txt")" --voice "$VOICE" --sample-rate 44100 --output "$PART.mp3"
+          test -s "$PART.mp3"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.part }}
+          path: ${{ matrix.part }}.mp3
+          if-no-files-found: error
+
+  combine:
+    needs: [list, speak]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: parts
+          merge-multiple: true
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+      - name: Join the parts
+        env:
+          PARTS: ${{ needs.list.outputs.parts }}
+        run: |
+          mkdir -p output
+          for p in $(echo "$PARTS" | jq -r '.[]'); do
+            test -s "parts/$p.mp3" || { echo "::error::Missing audio for $p"; exit 1; }
+            echo "file '$PWD/parts/$p.mp3'" >> list.txt
+          done
+          ffmpeg -loglevel error -y -f concat -safe 0 -i list.txt -c:a libmp3lame -b:a 128k output/presentation.mp3
+          ffprobe -v error -show_entries format=duration -of csv=p=0 output/presentation.mp3 | awk '{printf "Length: %.0f seconds\n", $1}'
+      - name: Save to the repo
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add output/presentation.mp3
+          git diff --cached --quiet || git commit -qm "Update presentation audio"
+          git pull -q --rebase && git push -q
