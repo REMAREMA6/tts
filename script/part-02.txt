@@ -5,3 +5,5 @@ First, it is easy to start. Writing one paragraph feels possible, even on a tiri
 Second, it gives you an answer quickly. When you build one small part and try it, you learn what works before you have spent months on a guess.
 
 Third, it builds trust in yourself. Every finished step is proof that you can finish. That proof matters more than a burst of excitement, because excitement fades and proof stays.
+
+There is one more benefit. A small step is cheap to change. If it turns out to be wrong, you lose an afternoon, not a year, and you can try another way without feeling defeated.
