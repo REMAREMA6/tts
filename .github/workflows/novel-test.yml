@@ -1,0 +1,28 @@
+name: novel test
+on:
+  push:
+    branches: [novel-test]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: |
+          pip install -q piper-tts requests trafilatura beautifulsoup4
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+          python -m piper.download_voices en_US-ryan-high --data-dir voices
+          python -m http.server 8765 -d testsite >/dev/null 2>&1 &
+          sleep 2
+          START_URL=http://localhost:8765/c1.html COUNT=5 NAME=Test python tools/novel.py
+          for f in output/novels/test/*.mp3; do echo "RESULT $(basename $f) $(ffprobe -v error -show_entries format=duration -of csv=p=0 $f)s"; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sample
+          path: output/novels/test
+          retention-days: 1
