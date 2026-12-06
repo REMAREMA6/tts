@@ -53,3 +53,31 @@ jobs:
           git diff --cached --quiet && exit 0
           git commit -qm "Add novel audio"
           git pull -q --rebase && git push -q
+      - name: Package all chapters into one download
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ -d output/novels ] || exit 0
+          folder=$(ls -d output/novels/*/ 2>/dev/null | tail -1)
+          [ -z "$folder" ] && exit 0
+          base=$(basename "$folder")
+          zipfile="/tmp/${base}-all-chapters.zip"
+          python - "$folder" "$zipfile" <<'PY'
+          import glob, os, sys, zipfile
+          folder, out = sys.argv[1], sys.argv[2]
+          files = sorted(glob.glob(os.path.join(folder, "*.mp3")))
+          with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+              for f in files:
+                  z.write(f, os.path.basename(f))
+          print(f"zipped {len(files)} chapters -> {out}")
+          PY
+          tag="novel-${base}-$(date +%Y%m%d-%H%M%S)"
+          gh release create "$tag" "$zipfile" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Novel audio: $base" \
+            --notes "All chapters in one zip."
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/${base}-all-chapters.zip"
+          echo "### One download for all chapters" >> "$GITHUB_STEP_SUMMARY"
+          echo "$url" >> "$GITHUB_STEP_SUMMARY"
+          echo "Download all chapters: $url"
