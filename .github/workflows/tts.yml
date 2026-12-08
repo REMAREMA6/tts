@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  VOICE: Dennis
+  VOICE: Pila
   MODEL: inworld-tts-2
 
 jobs:
