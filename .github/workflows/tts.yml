@@ -84,13 +84,14 @@ jobs:
               raise SystemExit(f"Text length {count} is outside the 1–2000 UTF-16 code-unit limit")
 
           payload = json.dumps({
-              "text": text,
-              "voiceId": os.environ["VOICE"],
-              "modelId": os.environ["MODEL"]
+              "input": text,
+              "voice": os.environ["VOICE"],
+              "model": os.environ["MODEL"],
+              "response_format": "mp3"
           }).encode("utf-8")
 
           request = urllib.request.Request(
-              "https://api.inworld.ai/tts/v1/tts",
+              "https://api.inworld.ai/tts/v1/audio/speech",
               data=payload,
               headers={
                   "Authorization": f"Basic {key}",
