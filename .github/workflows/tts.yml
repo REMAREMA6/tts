@@ -47,7 +47,7 @@ jobs:
               parts.append(path.stem)
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              output.write("parts=" + json.dumps(parts) + "\\n")
+              output.write("parts=" + json.dumps(parts) + "\n")
           PY
 
   speak:
@@ -152,7 +152,7 @@ jobs:
             echo "file '$PWD/parts/$p.mp3'" >> list.txt
           done
           ffmpeg -loglevel error -y -f concat -safe 0 -i list.txt -c:a libmp3lame -b:a 128k output/presentation.mp3
-          ffprobe -v error -show_entries format=duration -of csv=p=0 output/presentation.mp3 | awk '{printf "Length: %.0f seconds\\n", $1}'
+          ffprobe -v error -show_entries format=duration -of csv=p=0 output/presentation.mp3 | awk '{printf "Length: %.0f seconds\n", $1}'
       - name: Save to the repo
         run: |
           git config user.name "github-actions[bot]"
