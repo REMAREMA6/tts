@@ -14,8 +14,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  VOICE: Pilar
-  MODEL: v3
+  VOICE: Dennis
+  MODEL: inworld-tts-2
 
 jobs:
   list:
@@ -84,14 +84,14 @@ jobs:
               raise SystemExit(f"Text length {count} is outside the 1–2000 UTF-16 code-unit limit")
 
           payload = json.dumps({
-              "input": text,
-              "voice": os.environ["VOICE"],
-              "model": os.environ["MODEL"],
-              "response_format": "mp3"
+              "text": text,
+              "voiceId": os.environ["VOICE"],
+              "modelId": os.environ["MODEL"],
+              "audioConfig": {"audioEncoding": "MP3"}
           }).encode("utf-8")
 
           request = urllib.request.Request(
-              "https://api.inworld.ai/tts/v1/audio/speech",
+              "https://api.inworld.ai/tts/v1/voice",
               data=payload,
               headers={
                   "Authorization": f"Basic {key}",
@@ -102,28 +102,27 @@ jobs:
 
           try:
               with urllib.request.urlopen(request, timeout=90) as response:
-                  audio_bytes = response.read()
-                  content_type = response.headers.get("Content-Type", "")
+                  result = json.loads(response.read())
           except urllib.error.HTTPError as error:
               detail = error.read().decode("utf-8", errors="replace")
               raise SystemExit(f"Inworld API returned HTTP {error.code}: {detail[:1500]}")
           except urllib.error.URLError as error:
               raise SystemExit(f"Could not reach Inworld API: {error.reason}")
 
-          if not audio_bytes:
-              raise SystemExit("Inworld returned an empty audio response")
-          if "json" in content_type.lower():
-              raise SystemExit(f"Expected raw MP3 audio but Inworld returned JSON: {audio_bytes[:1000]!r}")
+          audio = result.get("audioContent")
+          if not audio:
+              raise SystemExit("Inworld returned a successful response without audioContent")
 
           output = Path(f"{os.environ['PART']}.mp3")
-          output.write_bytes(audio_bytes)
-          if output.stat().st_size < 1000:
-              raise SystemExit(f"Audio response is unexpectedly small: {output.stat().st_size} bytes")
+          output.write_bytes(base64.b64decode(audio))
+          if output.stat().st_size == 0:
+              raise SystemExit("Inworld returned empty audio")
 
-          print("Inworld authentication and synthesis succeeded.")
-          print(f"Voice: {os.environ['VOICE']} | Model: {os.environ['MODEL']}")
-          print(f"Characters submitted: {count}")
-          print(f"Audio file: {output.name} ({output.stat().st_size} bytes; {content_type or 'content type not provided'})")
+          usage = result.get("usage", {})
+          print(f"Inworld authentication and synthesis succeeded.")
+          print(f"Voice: {os.environ['VOICE']} | Model: {usage.get('modelId', os.environ['MODEL'])}")
+          print(f"Characters processed: {usage.get('processedCharactersCount', count)}")
+          print(f"Audio file: {output.name} ({output.stat().st_size} bytes)")
           PY
       - uses: actions/upload-artifact@v4
         with:
