@@ -25,13 +25,30 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - id: list
+        name: Validate and list script parts
+        shell: bash
         run: |
-          for f in script/part-*.txt; do
-            n=$(python3 -c 'import sys;print(len(open(sys.argv[1],encoding="utf-8").read().strip().encode("utf-16-le"))//2)' "$f")
-            echo "$f: $n characters"
-            [ "$n" -gt 0 ] && [ "$n" -le 2000 ] || { echo "::error::$f must have 1 to 2000 characters"; exit 1; }
-          done
-          echo "parts=$(ls script/part-*.txt | xargs -n1 basename -s .txt | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
+          python3 - <<'PY'
+          from pathlib import Path
+          import json
+          import os
+
+          files = sorted(Path("script").glob("part-*.txt"))
+          if not files:
+              raise SystemExit("No script/part-*.txt files found")
+
+          parts = []
+          for path in files:
+              content = path.read_text(encoding="utf-8").strip()
+              count = len(content.encode("utf-16-le")) // 2
+              print(f"{path}: {count} characters")
+              if not 1 <= count <= 2000:
+                  raise SystemExit(f"{path} must contain 1 to 2000 characters")
+              parts.append(path.stem)
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write("parts=" + json.dumps(parts) + "\\n")
+          PY
 
   speak:
     needs: list
@@ -79,7 +96,7 @@ jobs:
             echo "file '$PWD/parts/$p.mp3'" >> list.txt
           done
           ffmpeg -loglevel error -y -f concat -safe 0 -i list.txt -c:a libmp3lame -b:a 128k output/presentation.mp3
-          ffprobe -v error -show_entries format=duration -of csv=p=0 output/presentation.mp3 | awk '{printf "Length: %.0f seconds\n", $1}'
+          ffprobe -v error -show_entries format=duration -of csv=p=0 output/presentation.mp3 | awk '{printf "Length: %.0f seconds\\n", $1}'
       - name: Save to the repo
         run: |
           git config user.name "github-actions[bot]"
