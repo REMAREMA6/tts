@@ -1,6 +1,5 @@
 name: Text to speech
 
-# Runs when a script file changes, or by hand from the Actions tab.
 on:
   push:
     branches: [main]
@@ -16,6 +15,7 @@ concurrency:
 
 env:
   VOICE: Dennis
+  MODEL: inworld-tts-2
 
 jobs:
   list:
@@ -41,9 +41,9 @@ jobs:
           for path in files:
               content = path.read_text(encoding="utf-8").strip()
               count = len(content.encode("utf-16-le")) // 2
-              print(f"{path}: {count} characters")
+              print(f"{path}: {count} UTF-16 code units")
               if not 1 <= count <= 2000:
-                  raise SystemExit(f"{path} must contain 1 to 2000 characters")
+                  raise SystemExit(f"{path} must contain 1 to 2000 UTF-16 code units")
               parts.append(path.stem)
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
@@ -59,15 +59,71 @@ jobs:
         part: ${{ fromJSON(needs.list.outputs.parts) }}
     steps:
       - uses: actions/checkout@v4
-      - run: npm install -g @inworld/cli@2.3.0
-      - name: Create audio
+      - name: Call Inworld TTS API directly
         env:
           INWORLD_API_KEY: ${{ secrets.INWORLD }}
           PART: ${{ matrix.part }}
+          VOICE: ${{ env.VOICE }}
+          MODEL: ${{ env.MODEL }}
         run: |
-          [ -n "$INWORLD_API_KEY" ] || { echo "::error::The secret INWORLD is empty or missing"; exit 1; }
-          inworld tts synthesize "$(cat "script/$PART.txt")" --voice "$VOICE" --sample-rate 44100 --output "$PART.mp3"
-          test -s "$PART.mp3"
+          python3 - <<'PY'
+          import base64
+          import json
+          import os
+          import urllib.error
+          import urllib.request
+          from pathlib import Path
+
+          key = os.environ.get("INWORLD_API_KEY", "").strip()
+          if not key:
+              raise SystemExit("GitHub secret INWORLD is empty or missing")
+
+          text = Path(f"script/{os.environ['PART']}.txt").read_text(encoding="utf-8").strip()
+          count = len(text.encode("utf-16-le")) // 2
+          if not 1 <= count <= 2000:
+              raise SystemExit(f"Text length {count} is outside the 1–2000 UTF-16 code-unit limit")
+
+          payload = json.dumps({
+              "text": text,
+              "voiceId": os.environ["VOICE"],
+              "modelId": os.environ["MODEL"],
+              "audioConfig": {"audioEncoding": "MP3"}
+          }).encode("utf-8")
+
+          request = urllib.request.Request(
+              "https://api.inworld.ai/tts/v1/voice",
+              data=payload,
+              headers={
+                  "Authorization": f"Basic {key}",
+                  "Content-Type": "application/json"
+              },
+              method="POST"
+          )
+
+          try:
+              with urllib.request.urlopen(request, timeout=90) as response:
+                  result = json.loads(response.read())
+          except urllib.error.HTTPError as error:
+              detail = error.read().decode("utf-8", errors="replace")
+              raise SystemExit(f"Inworld API returned HTTP {error.code}: {detail[:1500]}")
+          except urllib.error.URLError as error:
+              raise SystemExit(f"Could not reach Inworld API: {error.reason}")
+
+          audio = result.get("audioContent")
+          if not audio:
+              raise SystemExit("Inworld returned a successful response without audioContent")
+
+          output = Path(f"{os.environ['PART']}.mp3")
+          output.write_bytes(base64.b64decode(audio))
+          if output.stat().st_size == 0:
+              raise SystemExit("Inworld returned empty audio")
+
+          usage = result.get("usage", {})
+          print(f"Inworld authentication and synthesis succeeded.")
+          print(f"Voice: {os.environ['VOICE']} | Model: {usage.get('modelId', os.environ['MODEL'])}")
+          print(f"Characters processed: {usage.get('processedCharactersCount', count)}")
+          print(f"Audio file: {output.name} ({output.stat().st_size} bytes)")
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.part }}
