@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  VOICE: Dennis
+  VOICE: Inmaculada
   MODEL: inworld-tts-2
 
 jobs:
@@ -28,7 +28,7 @@ jobs:
         name: Validate and list script parts
         shell: bash
         run: |
-          python3 - <<'PY'
+          python3 - <<'PY2'
           from pathlib import Path
           import json
           import os
@@ -48,7 +48,7 @@ jobs:
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
               output.write("parts=" + json.dumps(parts) + "\n")
-          PY
+          PY2
 
   speak:
     needs: list
@@ -66,7 +66,7 @@ jobs:
           VOICE: ${{ env.VOICE }}
           MODEL: ${{ env.MODEL }}
         run: |
-          python3 - <<'PY'
+          python3 - <<'PY2'
           import base64
           import json
           import os
@@ -123,7 +123,7 @@ jobs:
           print(f"Voice: {os.environ['VOICE']} | Model: {usage.get('modelId', os.environ['MODEL'])}")
           print(f"Characters processed: {usage.get('processedCharactersCount', count)}")
           print(f"Audio file: {output.name} ({output.stat().st_size} bytes)")
-          PY
+          PY2
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.part }}
