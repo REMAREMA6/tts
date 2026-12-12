@@ -57,11 +57,21 @@ jobs:
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
+          START_URL: ${{ inputs.url }}
+          NAME: ${{ inputs.name }}
         run: |
-          [ -d output/novels ] || exit 0
-          folder=$(ls -dt output/novels/*/ 2>/dev/null | head -1)
-          [ -z "$folder" ] && exit 0
-          base=$(basename "$folder")
+          # Resolve the same folder name used by tools/novel.py from this run's inputs.
+          base=$(python - <<'PY'
+          import os, re
+          from urllib.parse import urlparse
+
+          text = os.environ.get("NAME", "").strip() or urlparse(os.environ["START_URL"]).netloc
+          print(re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:60] or "chapter")
+          PY
+          )
+          folder="output/novels/$base"
+          [ -d "$folder" ] || { echo "Output folder not found: $folder"; exit 0; }
+          compgen -G "$folder/*.mp3" > /dev/null || { echo "No MP3 chapters found in $folder"; exit 0; }
           zipfile="/tmp/${base}-all-chapters.zip"
           python - "$folder" "$zipfile" <<'PY'
           import glob, os, sys, zipfile
