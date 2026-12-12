@@ -13,3 +13,5 @@ Attribution from the model card: the voice derives from the original `es_AR-dani
 Piper runtime: [OHF-Voice/piper1-gpl](https://github.com/OHF-Voice/piper1-gpl), installed from PyPI as `piper-tts`.
 
 This file records the voice model attribution; it does not change the license or ownership of the three supplied Spanish text sources.
+
+The generated preview and release bundle are produced by the repository's GitHub Actions workflow; the voice model itself is downloaded at build time and is not committed to this repository.
