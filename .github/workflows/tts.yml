@@ -5,195 +5,128 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/tts.yml"
+      - "script/spanish-source.txt"
       - "script/spanish2-source.txt"
       - "script/spanish3-source.txt"
-      - "script/spanish2/**"
-      - "script/spanish3/**"
+      - "VOICE-LICENSE.md"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: spanish-tts
+  group: spanish-daniela-audio
   cancel-in-progress: false
 
-env:
-  VOICE: Inmaculada
-  MODEL: inworld-tts-2
-
 jobs:
-  list:
-    runs-on: ubuntu-latest
-    outputs:
-      parts: ${{ steps.list.outputs.parts }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: list
-        name: Validate and list both Spanish scripts
-        shell: bash
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          import json, os
-
-          parts = []
-          for book in ("spanish2", "spanish3"):
-              files = sorted(Path("script", book).glob("part-*.txt"))
-              if not files:
-                  raise SystemExit(f"No parts found for script/{book}")
-              for path in files:
-                  value = path.read_text(encoding="utf-8").strip()
-                  count = len(value.encode("utf-16-le")) // 2
-                  print(f"{path}: {count} UTF-16 code units")
-                  if not 1 <= count <= 2000:
-                      raise SystemExit(f"{path} must contain 1 to 2000 UTF-16 code units")
-                  parts.append({"book": book, "part": path.stem})
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              output.write("parts=" + json.dumps(parts) + "\\n")
-          PY
-
-  speak:
-    needs: list
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        item: ${{ fromJSON(needs.list.outputs.parts) }}
-    steps:
-      - uses: actions/checkout@v4
-      - name: Call the existing Inworld TTS API
-        env:
-          INWORLD_API_KEY: ${{ secrets.INWORLD }}
-          BOOK: ${{ matrix.item.book }}
-          PART: ${{ matrix.item.part }}
-          VOICE: ${{ env.VOICE }}
-          MODEL: ${{ env.MODEL }}
-        run: |
-          python3 - <<'PY'
-          import base64, json, os, urllib.error, urllib.request
-          from pathlib import Path
-
-          key = os.environ.get("INWORLD_API_KEY", "").strip()
-          if not key:
-              raise SystemExit("GitHub secret INWORLD is empty or missing")
-          text = Path("script", os.environ["BOOK"], os.environ["PART"] + ".txt").read_text(encoding="utf-8").strip()
-          count = len(text.encode("utf-16-le")) // 2
-          if not 1 <= count <= 2000:
-              raise SystemExit(f"Text length {count} is outside the 1–2000 UTF-16 code-unit limit")
-          payload = json.dumps({
-              "text": text,
-              "voiceId": os.environ["VOICE"],
-              "modelId": os.environ["MODEL"],
-              "audioConfig": {"audioEncoding": "MP3"}
-          }).encode("utf-8")
-          request = urllib.request.Request(
-              "https://api.inworld.ai/tts/v1/voice",
-              data=payload,
-              headers={"Authorization": f"Basic {key}", "Content-Type": "application/json"},
-              method="POST"
-          )
-          try:
-              with urllib.request.urlopen(request, timeout=90) as response:
-                  result = json.loads(response.read())
-          except urllib.error.HTTPError as error:
-              detail = error.read().decode("utf-8", errors="replace")
-              raise SystemExit(f"Inworld API returned HTTP {error.code}: {detail[:1500]}")
-          except urllib.error.URLError as error:
-              raise SystemExit(f"Could not reach Inworld API: {error.reason}")
-          audio = result.get("audioContent")
-          if not audio:
-              raise SystemExit("Inworld returned a successful response without audioContent")
-          output = Path(f"{os.environ['BOOK']}-{os.environ['PART']}.mp3")
-          output.write_bytes(base64.b64decode(audio))
-          if output.stat().st_size == 0:
-              raise SystemExit("Inworld returned empty audio")
-          usage = result.get("usage", {})
-          print(f"Synthesis succeeded: {output} ({output.stat().st_size} bytes)")
-          print(f"Voice: {os.environ['VOICE']} | Model: {usage.get('modelId', os.environ['MODEL'])}")
-          print(f"Characters processed: {usage.get('processedCharactersCount', count)}")
-          PY
-      - uses: actions/upload-artifact@v4
-        with:
-          name: audio-${{ matrix.item.book }}-${{ matrix.item.part }}
-          path: ${{ matrix.item.book }}-${{ matrix.item.part }}.mp3
-          if-no-files-found: error
-
-  package:
-    needs: [list, speak]
+  generate:
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          path: parts
-          merge-multiple: true
-      - name: Join Spanish 2 and Spanish 3
-        env:
-          PARTS_JSON: ${{ needs.list.outputs.parts }}
+
+      - name: Install Piper and audio tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg zip >/dev/null
-          python3 - <<'PY'
-          import json, os, subprocess
+          sudo apt-get install -y -qq ffmpeg curl >/dev/null
+          python -m pip install --upgrade pip
+          python -m pip install piper-tts
+
+      - name: Download Daniela voice model
+        shell: bash
+        run: |
+          mkdir -p models
+          base="https://huggingface.co/Dancenteno/voz-daniela-piper/resolve/main"
+          curl --fail --location --retry 3 "$base/es_AR-daniela-mejor_mos-medium.onnx" -o models/daniela.onnx
+          curl --fail --location --retry 3 "$base/es_AR-daniela-mejor_mos-medium.onnx.json" -o models/daniela.onnx.json
+          test -s models/daniela.onnx
+          test -s models/daniela.onnx.json
+          ls -lh models/
+
+      - name: Synthesize Daniela preview and all three books
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p output
+          python - <<'PY'
           from pathlib import Path
 
-          items = json.loads(os.environ["PARTS_JSON"])
-          out = Path("output")
-          out.mkdir(exist_ok=True)
-          for book, filename in (("spanish2", "Spanish 2.mp3"), ("spanish3", "Spanish 3.mp3")):
-              selected = [item for item in items if item["book"] == book]
-              if not selected:
-                  raise SystemExit(f"No generated parts for {book}")
-              listing = Path(f"/tmp/{book}-concat.txt")
-              with listing.open("w", encoding="utf-8") as handle:
-                  for item in selected:
-                      audio = Path("parts", f'{book}-{item["part"]}.mp3').resolve()
-                      if not audio.is_file() or audio.stat().st_size == 0:
-                          raise SystemExit(f"Missing or empty audio: {audio}")
-                      handle.write("file '" + str(audio).replace("'", "'\\''") + "'\\n")
-              target = out / filename
-              subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(listing), "-c:a", "libmp3lame", "-b:a", "128k", str(target)], check=True)
-              if not target.is_file() or target.stat().st_size == 0:
-                  raise SystemExit(f"Failed to create {target}")
-              duration = subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(target)], text=True).strip()
-              print(f"{target}: {target.stat().st_size} bytes, {duration} seconds")
+          source = Path("script/spanish-source.txt").read_text(encoding="utf-8")
+          paragraphs = [p.strip() for p in source.splitlines() if p.strip()]
+          Path("/tmp/daniela-preview.txt").write_text("\n".join(paragraphs[:3]), encoding="utf-8")
+          for name in ("spanish-source.txt", "spanish2-source.txt", "spanish3-source.txt"):
+              path = Path("script") / name
+              if not path.is_file() or not path.read_text(encoding="utf-8").strip():
+                  raise SystemExit(f"Missing or empty source: {path}")
+              print(f"Validated {path}: {path.stat().st_size} bytes")
           PY
-      - name: Package and publish Spanish audio
-        env:
-          GH_TOKEN: ${{ github.token }}
+
+          python -m piper_tts -m models/daniela.onnx -f /tmp/Daniela-preview.wav --input-file /tmp/daniela-preview.txt --sentence-silence 0.25
+          ffmpeg -hide_banner -loglevel error -y -i /tmp/Daniela-preview.wav -codec:a libmp3lame -b:a 128k output/Daniela-preview.mp3
+
+          python -m piper_tts -m models/daniela.onnx -f "/tmp/Spanish-1.wav" --input-file script/spanish-source.txt --sentence-silence 0.25
+          python -m piper_tts -m models/daniela.onnx -f "/tmp/Spanish-2.wav" --input-file script/spanish2-source.txt --sentence-silence 0.25
+          python -m piper_tts -m models/daniela.onnx -f "/tmp/Spanish-3.wav" --input-file script/spanish3-source.txt --sentence-silence 0.25
+
+          ffmpeg -hide_banner -loglevel error -y -i /tmp/Spanish-1.wav -codec:a libmp3lame -b:a 128k -ar 22050 "output/Spanish 1.mp3"
+          ffmpeg -hide_banner -loglevel error -y -i /tmp/Spanish-2.wav -codec:a libmp3lame -b:a 128k -ar 22050 "output/Spanish 2.mp3"
+          ffmpeg -hide_banner -loglevel error -y -i /tmp/Spanish-3.wav -codec:a libmp3lame -b:a 128k -ar 22050 "output/Spanish 3.mp3"
+
+          for audio in "output/Spanish 1.mp3" "output/Spanish 2.mp3" "output/Spanish 3.mp3" output/Daniela-preview.mp3; do
+            test -s "$audio"
+            duration="$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$audio")"
+            echo "$audio: $(stat -c%s "$audio") bytes, ${duration}s"
+            ffprobe -v error -select_streams a:0 -show_entries stream=codec_name,sample_rate -of csv=p=0 "$audio" | grep -q '^mp3,'
+          done
+
+      - name: Package and validate exactly three Spanish books
+        shell: bash
         run: |
-          test -s output/spanish.mp3 || { echo "::error::Existing output/spanish.mp3 is missing"; exit 1; }
-          test -s "output/Spanish 2.mp3" || { echo "::error::Spanish 2 audio is missing"; exit 1; }
-          test -s "output/Spanish 3.mp3" || { echo "::error::Spanish 3 audio is missing"; exit 1; }
+          set -euo pipefail
           rm -rf Spanish Spanish-audio-bundle.zip
-          mkdir Spanish
-          cp output/spanish.mp3 "Spanish/Spanish.mp3"
+          mkdir -p Spanish
+          cp "output/Spanish 1.mp3" "Spanish/Spanish 1.mp3"
           cp "output/Spanish 2.mp3" "Spanish/Spanish 2.mp3"
           cp "output/Spanish 3.mp3" "Spanish/Spanish 3.mp3"
           zip -q -r Spanish-audio-bundle.zip Spanish
-          python3 - <<'PY'
+          python - <<'PY'
           import zipfile
-          expected = {"Spanish/Spanish.mp3", "Spanish/Spanish 2.mp3", "Spanish/Spanish 3.mp3"}
+          expected = {
+              "Spanish/Spanish 1.mp3",
+              "Spanish/Spanish 2.mp3",
+              "Spanish/Spanish 3.mp3",
+          }
           with zipfile.ZipFile("Spanish-audio-bundle.zip") as archive:
               actual = set(archive.namelist())
               if actual != expected:
                   raise SystemExit(f"Unexpected ZIP contents: {sorted(actual)}")
               for name in expected:
-                  info = archive.getinfo(name)
-                  if info.file_size == 0:
-                      raise SystemExit(f"Empty MP3 in ZIP: {name}")
-              print("Verified ZIP contains all three non-empty MP3 files.")
+                  if archive.getinfo(name).file_size <= 0:
+                      raise SystemExit(f"Empty MP3: {name}")
+          print("ZIP validated: exactly three non-empty MP3 files.")
           PY
-          tag="spanish-audio-$(date +%Y%m%d-%H%M%S)"
+
+      - name: Upload preview and final bundle as workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Daniela-Spanish-audio
+          path: |
+            output/Daniela-preview.mp3
+            Spanish-audio-bundle.zip
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="spanish-daniela-$(date -u +%Y%m%d-%H%M%S)"
           gh release create "$tag" Spanish-audio-bundle.zip \
             --repo "$GITHUB_REPOSITORY" \
-            --title "Spanish audio bundle" \
-            --notes "Spanish narration: original, Spanish 2, and Spanish 3."
-          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/Spanish-audio-bundle.zip"
-          echo "### Spanish audio bundle" >> "$GITHUB_STEP_SUMMARY"
-          echo "$url" >> "$GITHUB_STEP_SUMMARY"
-          echo "Download: $url"
+            --title "Spanish audio — Daniela voice" \
+            --notes "Three Spanish books synthesized with the same Daniela Piper voice (Argentine Spanish, medium quality). Voice model by Daniel Centeno (Dancenteno), licensed CC BY-SA 4.0. Attribution: https://huggingface.co/Dancenteno/voz-daniela-piper"
+          echo "Release: https://github.com/$GITHUB_REPOSITORY/releases/tag/$tag" >> "$GITHUB_STEP_SUMMARY"
+          echo "Direct ZIP: https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/Spanish-audio-bundle.zip" >> "$GITHUB_STEP_SUMMARY"
