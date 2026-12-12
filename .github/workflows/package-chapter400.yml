@@ -1,0 +1,52 @@
+name: Package Chapter 400
+
+on:
+  push:
+    paths:
+      - ".github/workflows/package-chapter400.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create ZIP from the existing Chapter 400 audio
+        run: |
+          python - <<'PY'
+          import glob, os, zipfile
+
+          folder = "output/novels/chapter400"
+          files = sorted(glob.glob(os.path.join(folder, "*.mp3")))
+          if not files:
+              raise SystemExit(f"No MP3 files found in {folder}")
+
+          output = "/tmp/chapter400-all-chapters.zip"
+          with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
+              for path in files:
+                  archive.write(path, os.path.basename(path))
+
+          with zipfile.ZipFile(output) as archive:
+              bad = archive.testzip()
+              if bad:
+                  raise SystemExit(f"ZIP validation failed: {bad}")
+              print(f"Verified {len(archive.namelist())} MP3 files in {output}")
+          PY
+
+      - name: Publish downloadable ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="chapter400-$(date -u +%Y%m%d-%H%M%S)"
+          gh release create "$tag" /tmp/chapter400-all-chapters.zip \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Chapter 400 audio" \
+            --notes "ZIP containing the existing MP3 files from output/novels/chapter400 only."
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/chapter400-all-chapters.zip"
+          echo "### Chapter 400 download" >> "$GITHUB_STEP_SUMMARY"
+          echo "$url" >> "$GITHUB_STEP_SUMMARY"
+          echo "Download: $url"
