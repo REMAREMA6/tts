@@ -98,7 +98,7 @@ jobs:
               "Spanish/Spanish 3.mp3",
           }
           with zipfile.ZipFile("Spanish-audio-bundle.zip") as archive:
-              actual = set(archive.namelist())
+              actual = {name for name in archive.namelist() if not name.endswith("/") }
               if actual != expected:
                   raise SystemExit(f"Unexpected ZIP contents: {sorted(actual)}")
               for name in expected:
