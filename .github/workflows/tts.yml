@@ -3,14 +3,19 @@ name: Text to speech
 on:
   push:
     branches: [main]
-    paths: ["script/spanish2-source.txt"]
+    paths:
+      - ".github/workflows/tts.yml"
+      - "script/spanish2-source.txt"
+      - "script/spanish3-source.txt"
+      - "script/spanish2/**"
+      - "script/spanish3/**"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: tts
+  group: spanish-tts
   cancel-in-progress: false
 
 env:
@@ -25,81 +30,70 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - id: list
-        name: Validate and list script parts
+        name: Validate and list both Spanish scripts
         shell: bash
         run: |
-          python3 - <<'PY2'
+          python3 - <<'PY'
           from pathlib import Path
-          import json
-          import os
-
-          files = sorted(Path("script/spanish2").glob("part-*.txt"))
-          if not files:
-              raise SystemExit("No script/part-*.txt files found")
+          import json, os
 
           parts = []
-          for path in files:
-              content = path.read_text(encoding="utf-8").strip()
-              count = len(content.encode("utf-16-le")) // 2
-              print(f"{path}: {count} UTF-16 code units")
-              if not 1 <= count <= 2000:
-                  raise SystemExit(f"{path} must contain 1 to 2000 UTF-16 code units")
-              parts.append(path.stem)
-
+          for book in ("spanish2", "spanish3"):
+              files = sorted(Path("script", book).glob("part-*.txt"))
+              if not files:
+                  raise SystemExit(f"No parts found for script/{book}")
+              for path in files:
+                  value = path.read_text(encoding="utf-8").strip()
+                  count = len(value.encode("utf-16-le")) // 2
+                  print(f"{path}: {count} UTF-16 code units")
+                  if not 1 <= count <= 2000:
+                      raise SystemExit(f"{path} must contain 1 to 2000 UTF-16 code units")
+                  parts.append({"book": book, "part": path.stem})
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              output.write("parts=" + json.dumps(parts) + "\n")
-          PY2
+              output.write("parts=" + json.dumps(parts) + "\\n")
+          PY
 
   speak:
     needs: list
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       max-parallel: 2
       matrix:
-        part: ${{ fromJSON(needs.list.outputs.parts) }}
+        item: ${{ fromJSON(needs.list.outputs.parts) }}
     steps:
       - uses: actions/checkout@v4
-      - name: Call Inworld TTS API directly
+      - name: Call the existing Inworld TTS API
         env:
           INWORLD_API_KEY: ${{ secrets.INWORLD }}
-          PART: ${{ matrix.part }}
+          BOOK: ${{ matrix.item.book }}
+          PART: ${{ matrix.item.part }}
           VOICE: ${{ env.VOICE }}
           MODEL: ${{ env.MODEL }}
         run: |
-          python3 - <<'PY2'
-          import base64
-          import json
-          import os
-          import urllib.error
-          import urllib.request
+          python3 - <<'PY'
+          import base64, json, os, urllib.error, urllib.request
           from pathlib import Path
 
           key = os.environ.get("INWORLD_API_KEY", "").strip()
           if not key:
               raise SystemExit("GitHub secret INWORLD is empty or missing")
-
-          text = Path(f"script/{os.environ['PART']}.txt").read_text(encoding="utf-8").strip()
+          text = Path("script", os.environ["BOOK"], os.environ["PART"] + ".txt").read_text(encoding="utf-8").strip()
           count = len(text.encode("utf-16-le")) // 2
           if not 1 <= count <= 2000:
               raise SystemExit(f"Text length {count} is outside the 1–2000 UTF-16 code-unit limit")
-
           payload = json.dumps({
               "text": text,
               "voiceId": os.environ["VOICE"],
               "modelId": os.environ["MODEL"],
               "audioConfig": {"audioEncoding": "MP3"}
           }).encode("utf-8")
-
           request = urllib.request.Request(
               "https://api.inworld.ai/tts/v1/voice",
               data=payload,
-              headers={
-                  "Authorization": f"Basic {key}",
-                  "Content-Type": "application/json"
-              },
+              headers={"Authorization": f"Basic {key}", "Content-Type": "application/json"},
               method="POST"
           )
-
           try:
               with urllib.request.urlopen(request, timeout=90) as response:
                   result = json.loads(response.read())
@@ -108,29 +102,25 @@ jobs:
               raise SystemExit(f"Inworld API returned HTTP {error.code}: {detail[:1500]}")
           except urllib.error.URLError as error:
               raise SystemExit(f"Could not reach Inworld API: {error.reason}")
-
           audio = result.get("audioContent")
           if not audio:
               raise SystemExit("Inworld returned a successful response without audioContent")
-
-          output = Path(f"{os.environ['PART']}.mp3")
+          output = Path(f"{os.environ['BOOK']}-{os.environ['PART']}.mp3")
           output.write_bytes(base64.b64decode(audio))
           if output.stat().st_size == 0:
               raise SystemExit("Inworld returned empty audio")
-
           usage = result.get("usage", {})
-          print(f"Inworld authentication and synthesis succeeded.")
+          print(f"Synthesis succeeded: {output} ({output.stat().st_size} bytes)")
           print(f"Voice: {os.environ['VOICE']} | Model: {usage.get('modelId', os.environ['MODEL'])}")
           print(f"Characters processed: {usage.get('processedCharactersCount', count)}")
-          print(f"Audio file: {output.name} ({output.stat().st_size} bytes)")
-          PY2
+          PY
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.part }}
-          path: ${{ matrix.part }}.mp3
+          name: audio-${{ matrix.item.book }}-${{ matrix.item.part }}
+          path: ${{ matrix.item.book }}-${{ matrix.item.part }}.mp3
           if-no-files-found: error
 
-  combine:
+  package:
     needs: [list, speak]
     runs-on: ubuntu-latest
     permissions:
@@ -141,22 +131,69 @@ jobs:
         with:
           path: parts
           merge-multiple: true
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
-      - name: Join the parts
+      - name: Join Spanish 2 and Spanish 3
         env:
-          PARTS: ${{ needs.list.outputs.parts }}
+          PARTS_JSON: ${{ needs.list.outputs.parts }}
         run: |
-          mkdir -p output
-          for p in $(echo "$PARTS" | jq -r '.[]'); do
-            test -s "parts/$p.mp3" || { echo "::error::Missing audio for $p"; exit 1; }
-            echo "file '$PWD/parts/$p.mp3'" >> list.txt
-          done
-          ffmpeg -loglevel error -y -f concat -safe 0 -i list.txt -c:a libmp3lame -b:a 128k output/Spanish2.mp3
-          ffprobe -v error -show_entries format=duration -of csv=p=0 output/spanish.mp3 | awk '{printf "Length: %.0f seconds\n", $1}'
-      - name: Save to the repo
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg zip >/dev/null
+          python3 - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+
+          items = json.loads(os.environ["PARTS_JSON"])
+          out = Path("output")
+          out.mkdir(exist_ok=True)
+          for book, filename in (("spanish2", "Spanish 2.mp3"), ("spanish3", "Spanish 3.mp3")):
+              selected = [item for item in items if item["book"] == book]
+              if not selected:
+                  raise SystemExit(f"No generated parts for {book}")
+              listing = Path(f"/tmp/{book}-concat.txt")
+              with listing.open("w", encoding="utf-8") as handle:
+                  for item in selected:
+                      audio = Path("parts", f'{book}-{item["part"]}.mp3').resolve()
+                      if not audio.is_file() or audio.stat().st_size == 0:
+                          raise SystemExit(f"Missing or empty audio: {audio}")
+                      handle.write("file '" + str(audio).replace("'", "'\\''") + "'\\n")
+              target = out / filename
+              subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(listing), "-c:a", "libmp3lame", "-b:a", "128k", str(target)], check=True)
+              if not target.is_file() or target.stat().st_size == 0:
+                  raise SystemExit(f"Failed to create {target}")
+              duration = subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(target)], text=True).strip()
+              print(f"{target}: {target.stat().st_size} bytes, {duration} seconds")
+          PY
+      - name: Package and publish Spanish audio
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add output/spanish.mp3
-          git diff --cached --quiet || git commit -qm "Generate Spanish narration audio"
-          git pull -q --rebase && git push -q
+          test -s output/spanish.mp3 || { echo "::error::Existing output/spanish.mp3 is missing"; exit 1; }
+          test -s "output/Spanish 2.mp3" || { echo "::error::Spanish 2 audio is missing"; exit 1; }
+          test -s "output/Spanish 3.mp3" || { echo "::error::Spanish 3 audio is missing"; exit 1; }
+          rm -rf Spanish Spanish-audio-bundle.zip
+          mkdir Spanish
+          cp output/spanish.mp3 "Spanish/Spanish.mp3"
+          cp "output/Spanish 2.mp3" "Spanish/Spanish 2.mp3"
+          cp "output/Spanish 3.mp3" "Spanish/Spanish 3.mp3"
+          zip -q -r Spanish-audio-bundle.zip Spanish
+          python3 - <<'PY'
+          import zipfile
+          expected = {"Spanish/Spanish.mp3", "Spanish/Spanish 2.mp3", "Spanish/Spanish 3.mp3"}
+          with zipfile.ZipFile("Spanish-audio-bundle.zip") as archive:
+              actual = set(archive.namelist())
+              if actual != expected:
+                  raise SystemExit(f"Unexpected ZIP contents: {sorted(actual)}")
+              for name in expected:
+                  info = archive.getinfo(name)
+                  if info.file_size == 0:
+                      raise SystemExit(f"Empty MP3 in ZIP: {name}")
+              print("Verified ZIP contains all three non-empty MP3 files.")
+          PY
+          tag="spanish-audio-$(date +%Y%m%d-%H%M%S)"
+          gh release create "$tag" Spanish-audio-bundle.zip \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Spanish audio bundle" \
+            --notes "Spanish narration: original, Spanish 2, and Spanish 3."
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/Spanish-audio-bundle.zip"
+          echo "### Spanish audio bundle" >> "$GITHUB_STEP_SUMMARY"
+          echo "$url" >> "$GITHUB_STEP_SUMMARY"
+          echo "Download: $url"
