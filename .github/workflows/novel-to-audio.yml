@@ -59,7 +59,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           [ -d output/novels ] || exit 0
-          folder=$(ls -d output/novels/*/ 2>/dev/null | tail -1)
+          folder=$(ls -dt output/novels/*/ 2>/dev/null | head -1)
           [ -z "$folder" ] && exit 0
           base=$(basename "$folder")
           zipfile="/tmp/${base}-all-chapters.zip"
