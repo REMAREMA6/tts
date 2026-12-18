@@ -5,9 +5,9 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/tts.yml"
-      - "script/spanish-source.txt"
-      - "script/spanish2-source.txt"
-      - "script/spanish3-source.txt"
+      - "script/mi-mejor-amiga/part-01.txt"
+      - "script/mi-mejor-amiga/part-02.txt"
+      - "script/mi-mejor-amiga/part-03.txt"
       - "VOICE-LICENSE.md"
   workflow_dispatch:
 
@@ -52,7 +52,7 @@ jobs:
           python - <<'PY'
           from pathlib import Path
 
-          source = Path("script/spanish-source.txt").read_text(encoding="utf-8")
+          source = Path("script/mi-mejor-amiga/part-01.txt").read_text(encoding="utf-8")
           paragraphs = [p.strip() for p in source.splitlines() if p.strip()]
           Path("/tmp/daniela-preview.txt").write_text("\n".join(paragraphs[:3]), encoding="utf-8")
           for name in ("spanish-source.txt", "spanish2-source.txt", "spanish3-source.txt"):
@@ -65,9 +65,9 @@ jobs:
           python -m piper_tts -m models/daniela.onnx -f /tmp/Daniela-preview.wav --input-file /tmp/daniela-preview.txt --sentence-silence 0.25
           ffmpeg -hide_banner -loglevel error -y -i /tmp/Daniela-preview.wav -codec:a libmp3lame -b:a 128k output/Daniela-preview.mp3
 
-          python -m piper_tts -m models/daniela.onnx -f "/tmp/Spanish-1.wav" --input-file script/spanish-source.txt --sentence-silence 0.25
-          python -m piper_tts -m models/daniela.onnx -f "/tmp/Spanish-2.wav" --input-file script/spanish2-source.txt --sentence-silence 0.25
-          python -m piper_tts -m models/daniela.onnx -f "/tmp/Spanish-3.wav" --input-file script/spanish3-source.txt --sentence-silence 0.25
+          python -m piper_tts -m models/daniela.onnx -f "/tmp/Spanish-1.wav" --input-file script/mi-mejor-amiga/part-01.txt --sentence-silence 0.25
+          python -m piper_tts -m models/daniela.onnx -f "/tmp/Spanish-2.wav" --input-file script/mi-mejor-amiga/part-02.txt --sentence-silence 0.25
+          python -m piper_tts -m models/daniela.onnx -f "/tmp/Spanish-3.wav" --input-file script/mi-mejor-amiga/part-03.txt --sentence-silence 0.25
 
           ffmpeg -hide_banner -loglevel error -y -i /tmp/Spanish-1.wav -codec:a libmp3lame -b:a 128k -ar 22050 "output/Spanish 1.mp3"
           ffmpeg -hide_banner -loglevel error -y -i /tmp/Spanish-2.wav -codec:a libmp3lame -b:a 128k -ar 22050 "output/Spanish 2.mp3"
