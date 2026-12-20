@@ -8,7 +8,7 @@ import requests
 import trafilatura
 from bs4 import BeautifulSoup
 
-VOICE = "en_US-ryan-high"
+VOICE = "en_US-joe-medium"
 AGENT = "novel-to-audio/1.0 (personal use)"
 session = requests.Session()
 session.headers["User-Agent"] = AGENT
