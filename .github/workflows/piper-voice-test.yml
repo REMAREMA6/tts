@@ -3,6 +3,8 @@ on:
   workflow_dispatch:
   push:
     branches: [piper-voice-test]
+permissions:
+  contents: write
 jobs:
   voices:
     runs-on: ubuntu-latest
@@ -17,3 +19,12 @@ jobs:
         with:
           name: piper-voice-samples
           path: out/
+      - name: Commit results to this branch
+        run: |
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          mkdir -p voice-results
+          cp out/* voice-results/
+          git add voice-results
+          git commit -m 'Add Piper voice samples and pitch results'
+          git push
